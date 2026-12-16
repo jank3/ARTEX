@@ -1,0 +1,161 @@
+# ARTEX + ofusc stack para atacar TryHackMe.
+#
+# Topología:
+#
+#   ARTEX panel (Go, :3000)
+#     │
+#     ├── ARTEX runner (Go, :8789) — lanza workers por Docker API
+#     │     │
+#     │     └── ofusc-worker:thm  ←  worker de la tarea (uid 10001)
+#     │           │  HTTP_PROXY → artex-egress-proxy
+#     │           │  SOCKS5     → artex-egress-proxy
+#     │           └── nmap, nuclei, httpx, ffuf, sqlmap, hydra, john, ...
+#     │
+#     └── artex-egress-proxy (por tarea)
+#           │  upstream → ofusc-proxy (127.0.0.1:8888)
+#           └── ofusc-proxy → ofusc-tor → EXIT fijado → Internet
+#
+#   ofusc-tor:2404       :9050  SOCKS5 + :5353 DNS  (ya corriendo)
+#   ofusc-proxy:py312    :8888  HTTP proxy con identidad ofuscada (ya corriendo)
+#   ofusc-chrome         :5800  noVNC (ya corriendo)
+#
+# Uso:
+#   1. docker compose up -d --build   (build del worker + arrancar panel/runner)
+#   2. Configurar la tarea en ARTEX con el scope de la máquina THM
+#   3. El agente ejecuta; todo el tráfico sale por Tor
+#
+# Para usar el worker ofuscado como imagen por defecto de ARTEX:
+#   export ARTEX_WORKER_IMAGE=ofusc-worker:thm
+
+name: artex-ofusc
+
+networks:
+  # Red del stack ofusc (ya existe si el stack ofusc está corriendo)
+  ofusc:
+    name: ofusc
+    external: true
+  # Red de ARTEX (runner + workers + egress proxy)
+  artex:
+    name: artex-net
+    driver: bridge
+
+services:
+  # ─── Panel ARTEX (Go + Next.js) ─────────────────────────────────────────────
+  artex-panel:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: artex-panel:local
+    container_name: artex-panel
+    restart: unless-stopped
+    networks:
+      - artex
+      - ofusc          # para alcanzar ofusc-proxy en 10.99.99.8:8888
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      # Sandbox: runner en la misma red de Docker
+      ARTEX_SANDBOX: "required"
+      ARTEX_RUNNER_URL: "http://artex-runner:8789"
+      ARTEX_RUNNER_TOKEN: "artex-ofusc-thm"
+      # Imagen del worker: la tuya, con las herramientas
+      ARTEX_WORKER_IMAGE: "ofusc-worker:thm"
+      ARTEX_WORKER_MEMORY_MIB: "4096"
+      # Egress proxy: imagen por defecto (puedes cambiarla si la quieres ofuscar)
+      ARTEX_EGRESS_PROXY_IMAGE: "artex-egress-proxy:local"
+      # PostgreSQL
+      POSTGRES_HOST: "artex-db"
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: "artex"
+      POSTGRES_PASSWORD: "artex-ofusc"
+      POSTGRES_DB: "artex"
+      # Model: llama.cpp local
+      LLM_BASE_URL: "http://host.docker.internal:8080/v1"
+      LLM_API_KEY: "llama"
+      LLM_MODEL: "local"
+      # Data
+      ARTEX_DATA_DIR: "/app/data"
+    volumes:
+      - artex-data:/app/data
+    depends_on:
+      artex-db:
+        condition: service_healthy
+
+  # ─── Runner ARTEX (Go) ──────────────────────────────────────────────────────
+  # Lanza los workers de Docker. Necesita acceso al socket de Docker del host.
+  artex-runner:
+    build:
+      context: ..
+      dockerfile: Dockerfile.runner
+    image: artex-runner:local
+    container_name: artex-runner
+    restart: unless-stopped
+    networks:
+      - artex
+      - ofusc          # para alcanzar ofusc-proxy como upstream del egress
+    environment:
+      ARTEX_RUNNER_TOKEN: "artex-ofusc-thm"
+      ARTEX_WORKER_IMAGE: "ofusc-worker:thm"
+      ARTEX_EGRESS_PROXY_IMAGE: "artex-egress-proxy:local"
+      ARTEX_WORKER_MEMORY_MIB: "4096"
+      ARTEX_TASK_NET_PREFIX: "artex-task-"
+      ARTEX_EGRESS_NET: "egress-net"
+      # El egress proxy de ARTEX cadena a ofusc-proxy:
+      # ofusc-proxy está en la red ofusc (10.99.99.8:8888)
+      # El runner lo alcanza por la IP fija en esa red.
+      ARTEX_CAPTURE_UPSTREAM: "10.99.99.8:8888"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - artex-data:/app/data
+    depends_on:
+      artex-panel:
+        condition: service_started
+
+  # ─── PostgreSQL ─────────────────────────────────────────────────────────────
+  artex-db:
+    image: postgres:16-alpine
+    container_name: artex-db
+    restart: unless-stopped
+    networks:
+      - artex
+    environment:
+      POSTGRES_USER: "artex"
+      POSTGRES_PASSWORD: "artex-ofusc"
+      POSTGRES_DB: "artex"
+    volumes:
+      - artex-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U artex -d artex || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ─── Imagen del worker (solo build, no se corre como servicio) ─────────────
+  # Se construye y se etiqueta como ofusc-worker:thm para que el runner la use.
+  # Para forzar el build:
+  #   docker compose build ofusc-worker
+  ofusc-worker:
+    build:
+      context: ..
+      dockerfile: ofusc-worker/Dockerfile
+    image: ofusc-worker:thm
+    container_name: ofusc-worker-build
+    # No se arranca: solo se construye para que el runner la encuentre.
+    # Si quieres probarla a mano:
+    #   docker run --rm -it ofusc-worker:thm bash
+    profiles: ["build-only"]
+    networks:
+      - artex
+      - ofusc
+    environment:
+      # El worker hereda HTTP_PROXY/ALL_PROXY del runner (artex-egress-proxy).
+      # Aquí se pone de referencia; el runner lo inyecta por tarea.
+      HTTP_PROXY: "http://artex-egress-proxy:3128"
+      ALL_PROXY: "http://artex-egress-proxy:3128"
+      NO_PROXY: "localhost,127.0.0.1,artex-egress-proxy"
+
+volumes:
+  artex-data:
+    name: artex-data
+  artex-pg:
+    name: artex-pg

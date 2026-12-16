@@ -48,6 +48,11 @@ func TestComposeOverlayConfigHasInternalNetworkAndHardening(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker CLI not available; static overlay assertions passed")
 	}
+	// Some distros ship docker without the compose v2 plugin; treat that as
+	// "compose not available" so static assertions are still the test of record.
+	if out, err := exec.Command("docker", "compose", "version").CombinedOutput(); err != nil || !strings.Contains(string(out), "Docker Compose") {
+		t.Skip("docker compose plugin not available; static overlay assertions passed")
+	}
 	cmd := exec.Command("docker", "compose", "-f", baseFile, "-f", overlayFile, "config", "--format", "json")
 	cmd.Env = append(os.Environ(), "POSTGRES_PASSWORD=test", "ARTEX_RUNNER_TOKEN=testtoken")
 	out, err := cmd.CombinedOutput()

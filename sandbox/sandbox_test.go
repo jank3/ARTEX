@@ -359,6 +359,11 @@ func composeRendered(t *testing.T, extra ...string) composeProject {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker CLI not available")
 	}
+	// Skip when docker is present but the compose v2 plugin is missing —
+	// otherwise the tests fail with "unknown shorthand flag" on bare docker.
+	if out, err := exec.Command("docker", "compose", "version").CombinedOutput(); err != nil || !strings.Contains(string(out), "Docker Compose") {
+		t.Skip("docker compose plugin not available")
+	}
 	env := make([]string, 0, len(os.Environ())+3)
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "ARTEX_DOCKER_SOCK=") {
