@@ -238,14 +238,20 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 		return t.CoreTool.Call(ctx, input, tc)
 	}
 	var in struct {
-		Command   string `json:"command"`
-		TimeoutMS int    `json:"timeout_ms"`
+		Command         string `json:"command"`
+		TimeoutMS       int    `json:"timeout_ms"`
+		RunInBackground bool   `json:"run_in_background"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return actool.Errorf(fmt.Sprintf("Error: invalid Bash arguments: %v", err)), nil
 	}
 	if strings.TrimSpace(in.Command) == "" {
 		return actool.Errorf("Error: command is required"), nil
+	}
+	// Default to the sandbox max (1h) when the agent doesn't specify a timeout.
+	// The SDK default is 120s which is far too short for nmap/ffuf/hydra scans.
+	if in.TimeoutMS <= 0 {
+		in.TimeoutMS = 3600000
 	}
 	workDir := ""
 	var env []string
