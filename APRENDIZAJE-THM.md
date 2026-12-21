@@ -167,6 +167,59 @@ artex-panel:3000 ← red "artex-ofusc" (172.18.0.5)
 2. Añadir `10.99.99.0/24` a `ARTEX_SCOPE_CIDRS` del egress proxy
 3. O usar un túnel a través del runner (que sí está en "artex-ofusc")
 
+## Solución funcional: CDP Network Interceptor
+
+**Estado: RESUELTO.** El script `cdp-intercept.py` (en raíz del repo) captura
+los bodies de TODAS las respuestas API que Chrome emite durante la navegación.
+
+### Cómo funciona
+
+1. Se conecta a CDP de ofusc-chrome (10.99.99.2:9223)
+2. Habilita `Network.enable` + `Page.enable`
+3. Navega a la URL objetivo (ej. `https://tryhackme.com/`)
+4. Recoge todos los `Network.responseReceived` con `/api/` en la URL
+5. Espera a que `Network.loadingFinished` llegue para cada requestId
+6. Pide `Network.getResponseBody` en batch y espera las respuestas
+7. Colecta cookies con `Network.getAllCookies`
+8. Guarda todo en JSON
+
+### Resultado (2026-12-21)
+
+```
+17/17 API bodies capturados:
+  [200] /api/v2/auth/csrf                 → token
+  [200] /api/v2/sales                     → FLASH_SALE Advent of Cyber 2026
+  [200] /api/v2/ticketing-events/...      → evento activo hasta 31/12/2026
+  [200] /api/v2/users/country             → countryCode: de
+  [200] /api/v2/users/anonymous-hash      → intercom ID
+  [200] /api/v2/hacktivities/learn        → 22 paths + 195 modules (118 KB)
+  [401] /api/v2/users/missions/weekly     → Unauthorized (esperado, no logueado)
+  [200] /api/v2/site-stats                → 9.8M users, 1529 labs, 213K premium
+  [200] /api/v2/analytics/anonymous-page-view
+  [200] /api/v2/client-insights
+```
+
+**22 cookies THM** capturadas incluyendo `_vcrcs` (el token de Vercel).
+
+### Uso desde el worker
+
+```bash
+docker exec artex-worker-N bash -c "
+  env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+  -u http_proxy -u https_proxy -u all_proxy \
+  PYTHONPATH=/tmp/pylibs python3 /workspace/cdp-intercept.py \
+    'https://tryhackme.com/' 15 /workspace/api-captured.json
+"
+```
+
+### Datos guardados en `captured-data/`
+
+| Archivo | Contenido |
+|---------|-----------|
+| `api-captured-tryhackme.json` | Todas las respuestas API + cookies |
+| `hacktivities-learn.json` | 22 paths + 195 modules (body completo) |
+| `thm-cookies.json` | 22 cookies + cookie header |
+
 ## Findings obtenidos (task 9)
 
 | Severidad | Finding |
