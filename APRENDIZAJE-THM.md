@@ -73,6 +73,37 @@ El Chrome ya tiene Tor como proxy (`--proxy-server=socks5://10.99.99.5:9050`).
 3. Extraer los cookies de sesión
 4. Devolver los cookies para usarlos con curl/ffuf
 
+### 4b. `_vcrcs` cookie es por-IP Y por-consulta
+
+**Hallazgo clave (2026-12-21)**: el cookie `_vcrcs` que resuelve el challenge
+de Vercel NO es portable. Se compraron tres escenarios:
+
+| Escenario | Resultado |
+|-----------|-----------|
+| Root URL (`/`) vía ofusc-proxy (Tor) + cookie | **200 OK** (642KB) |
+| API (`/api/v2/sales`) vía ofusc-proxy + cookie | **429** |
+| API desde dentro del tab de Chrome (fetch) | **200 OK** (la primera vez) |
+| API desde CDP `Runtime.evaluate` (segunda vez) | **429** (token expirado) |
+
+**Conclusión**: el `_vcrcs` tiene TTL de ~1h y está ligado al contexto exacto
+del request (IP de salida, path, headers). No es un "session cookie" portable.
+La única forma fiable de hacer requests a la API de THM es **desde dentro del
+mismo tab de Chrome** que resolvió el challenge, usando `fetch()` con
+`credentials: 'include'`.
+
+**Limitación**: el worker de ARTEX no tiene un tool nativo para hacer requests
+vía CDP. Se creó `cdp-http-client.py` en el workspace del worker, pero el
+agente LLM no lo conoce ni lo usa. Sería necesario extender el sandbox SDK
+con un `CdpFetch` tool.
+
+**Próximo paso (no implementado)**:
+- Opción A: añadir `CdpFetch` al sandbox SDK (Go + tool registration)
+- Opción B: interceptar las respuestas de la API usando CDP
+  `Network.getResponse` mientras Chrome navega (requiere que la página
+  haga las llamadas API)
+- Opción C: usar un headless browser dentro del worker (playwright/puppeteer)
+  con el mismo perfil de Chrome de ofusc
+
 ### 5. Tor proxy: SOCKS5 vs HTTP
 
 **Síntoma**: `pip install` falla con `Tunnel connection failed: 403` porque el
