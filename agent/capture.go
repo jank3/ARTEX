@@ -50,6 +50,10 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 	}
 	gateHooks, _ := gateConstantHooksFromContext(ctx)
 	gateDet := newGateConstantDetector(gateHooks)
+	// Defence detector: observes all tool calls for agentic-AI attack patterns.
+	// Does not abort the run — accumulates detections for post-hoc reporting.
+	defDet := newDefenceDetector()
+	ctx = withDefenceDetector(ctx, defDet)
 	ctx, auditTrace := intercept.WithTrace(ctx, input, approvalHistory(s.Messages()))
 	defer auditTrace.Finish()
 	// Observe each model call's stop reason, so a provider refusal is reported as
@@ -120,6 +124,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			pollDet.onToolUse(ev.ToolUse.ID, ev.ToolUse.Name, in)
 			failDet.onToolUse(ev.ToolUse.ID, ev.ToolUse.Name, in)
 			gateDet.onToolUse(ev.ToolUse.ID, ev.ToolUse.Name, in)
+			defDet.onToolUse(ev.ToolUse.Name, in)
 			rec(db.Activity{Kind: "tool_use", Tool: ev.ToolUse.Name, ToolUseID: ev.ToolUse.ID,
 				Summary: ev.ToolUse.Name + " " + firstLine(in, 200), Detail: in})
 		case harness.KindToolResult:
@@ -157,6 +162,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 				cancelPoll(ferr)
 				return finalText, reason, ferr
 			}
+			defDet.onToolResult(out)
 		case harness.KindText:
 			addDelta("text", ev.Text)
 		case harness.KindThinking:
