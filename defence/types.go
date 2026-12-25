@@ -1,6 +1,9 @@
 package defence
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Severity ranks a detected agentic-attack signature.
 type Severity int
@@ -28,6 +31,41 @@ func (s Severity) String() string {
 	default:
 		return "unknown"
 	}
+}
+
+// MarshalJSON encodes Severity as a string for human-friendly JSON.
+func (s Severity) MarshalJSON() ([]byte, error) {
+	return []byte(`"` + s.String() + `"`), nil
+}
+
+// UnmarshalJSON accepts both string and int representations.
+func (s *Severity) UnmarshalJSON(data []byte) error {
+	// Try string first
+	if len(data) > 0 && data[0] == '"' {
+		str := string(data[1 : len(data)-1])
+		switch str {
+		case "info":
+			*s = SevInfo
+		case "low":
+			*s = SevLow
+		case "medium":
+			*s = SevMedium
+		case "high":
+			*s = SevHigh
+		case "critical":
+			*s = SevCritical
+		default:
+			*s = SevInfo
+		}
+		return nil
+	}
+	// Fallback: int
+	var n int
+	if err := json.Unmarshal(data, &n); err != nil {
+		return err
+	}
+	*s = Severity(n)
+	return nil
 }
 
 // AttackClass is a coarse category of agentic AI attack vector (from IC3 PSA261205

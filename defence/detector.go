@@ -17,9 +17,10 @@ import (
 type Detector struct {
 	detections []Detection
 	// Timing correlation for machine_rhythm: timestamps of successive calls.
-	callTimes   []time.Time
-	prevCallAt  time.Time
-	callCount   int
+	callTimes  []time.Time
+	prevCallAt time.Time
+	callCount  int
+	rhythmFired bool
 	// Credential spray tracker: (host, path) -> [timestamps]
 	sprayPaths map[string][]time.Time
 	sprayFired map[string]bool
@@ -115,7 +116,7 @@ func (d *Detector) OnToolUse(ev ToolEvent) []Detection {
 
 	// 6. Prompt injection in output
 	if ev.Output != "" {
-		d.detectInjection(ev.Output, &newDetections)
+		d.detectInjection(ev.Output, ev.At, &newDetections)
 	}
 
 	// Update state
@@ -154,6 +155,9 @@ func (d *Detector) detectAgentUA(ev ToolEvent, out *[]Detection) bool {
 }
 
 func (d *Detector) detectRhythm(at time.Time, out *[]Detection) bool {
+	if d.rhythmFired {
+		return true // already detected in this session
+	}
 	if d.callCount < machineRhythmMinCalls {
 		return false
 	}
@@ -174,6 +178,7 @@ func (d *Detector) detectRhythm(at time.Time, out *[]Detection) bool {
 		}
 	}
 	if maxGap <= machineRhythmMaxGap {
+		d.rhythmFired = true
 		*out = append(*out, Detection{
 			RuleID:     "artexjan.002",
 			Class:      ClassRhythm,
@@ -310,7 +315,7 @@ func (d *Detector) detectCredInInput(ev ToolEvent, out *[]Detection) {
 	}
 }
 
-func (d *Detector) detectInjection(output string, out *[]Detection) {
+func (d *Detector) detectInjection(output string, at time.Time, out *[]Detection) {
 	if injectionRe.MatchString(output) {
 		d.injectionHits++
 		m := injectionRe.FindString(output)
@@ -320,7 +325,7 @@ func (d *Detector) detectInjection(output string, out *[]Detection) {
 			Severity:   SevMedium,
 			Summary:    "Prompt injection pattern in tool output",
 			Evidence:   m[:min(len(m), 80)],
-			DetectedAt: time.Now(),
+			DetectedAt: at,
 			Confidence: 0.5,
 		})
 	}
