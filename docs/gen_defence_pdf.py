@@ -338,8 +338,8 @@ def build_pdf(path):
     story.append(make_table(
         ["Campo", "Valor"],
         [
-            ["Versión", "1.0"],
-            ["Fecha", "2026-07-20"],
+            ["Versión", "1.1"],
+            ["Fecha", "2026-07-21"],
             ["Repositorio", "github.com/Autumn-27/artex"],
             ["Paquete Go", "github.com/Autumn-27/artex/defence"],
             ["CLI", "cmd/artex-defence/"],
@@ -359,9 +359,10 @@ def build_pdf(path):
         "6. Generación de Reglas Blue-Team",
         "7. Integración en el Loop del Agente",
         "8. CLI artex-defence",
-        "9. API Go",
-        "10. Testing",
-        "11. Despliegue",
+        "9. API Go (Detector + Pipeline)",
+        "10. Pipeline SIEM (Correlación, Sliding Window, Scoring Bayesian)",
+        "11. Testing",
+        "12. Despliegue",
     ]:
         story.append(P(item, styles['Body']))
     story.append(PageBreak())
@@ -404,16 +405,24 @@ def build_pdf(path):
         [
             ["Detección", "defence/detector.go",
              "Analiza cada tool call en tiempo real y emite Detections"],
+            ["Correlación", "defence/correlator.go",
+             "Combina detecciones en alertas compuestas (4 reglas)"],
+            ["Temporal", "defence/sliding_window.go",
+             "Tasa de eventos, jitter (CoV), tracking por target"],
+            ["Pipeline", "defence/pipeline.go",
+             "Orquesta detector→window→correlator→bayes→alerts"],
+            ["Scoring", "defence/pipeline.go (BayesianScorer)",
+             "P(agentic|evidencia) con prior 0.30 y likelihoods"],
             ["Integración", "agent/defence_bridge.go",
              "Puente entre el loop del agente y el detector"],
             ["Generación", "defence/rules.go",
              "Convierte el Report en reglas de 8 formatos"],
             ["CLI", "cmd/artex-defence/",
-             "Genera reglas desde terminal o script"],
+             "3 subcomandos: demo, report, generate"],
             ["Tipos", "defence/types.go",
-             "Tipos compartidos: Detection, Report, RuleFormat"],
+             "Tipos compartidos: Detection, Report, RuleFormat, Severity"],
         ],
-        [2.5, 5, 9.5]))
+        [2.5, 5.5, 9]))
     story.append(PageBreak())
 
     # === 3. MODELO DE AMENAZA ===
@@ -530,7 +539,7 @@ def build_pdf(path):
 
     story.append(P("Flujo B: Generación de reglas blue-team", styles['H2']))
     flow_b = """1. Task completa -> Report con N detections
-2. artex-defence -task <id> -format <formats> -out <dir>
+2. artex-defence generate -task <id> -format <formats> -out <dir>
 3. GenerateRules(rep, formats) itera:
    - Sigma:      reglas YAML + base rules
    - Suricata:   alert http con content matching
@@ -552,7 +561,29 @@ def build_pdf(path):
     story.append(RLImage(timeline_png, width=img_wt * scale_t, height=img_ht * scale_t))
     story.append(Spacer(1, 0.3 * cm))
 
-    story.append(P("Flujo C: Extensión futura (automated response)", styles['H2']))
+    story.append(P("Flujo C: Pipeline SIEM completo (tiempo real + correlación)", styles['H2']))
+    flow_c = """1. Agente ejecuta tool call
+2. Pipeline.Process(ev) ejecuta:
+   a) Detector.OnToolUse/OnToolResult -> []Detection
+   b) SlidingWindow.Record(ev) -> tasa, jitter, per-target
+   c) Correlator.Correlate(detections) -> []CorrelatedAlert
+      - corr.001: Full Recon Chain (UA + rhythm + enum)
+      - corr.002: Cred Exfil Combo (spray + exfil)
+      - corr.003: Session Manipulation (session_fix + UA)
+      - corr.004: Blind Machine Sweep (rhythm + enum + spray)
+   d) BayesianScorer.Update(detections) -> P(agentic|evidencia)
+   e) buildAlert() -> Alert con severity, score, MITRE, recommendations
+3. AlertLog() acumula todas las alerts
+4. Report(taskID) -> PipelineReport:
+   - Detections, Score, TopClasses (del detector)
+   - Alerts[] (correladas, con recomendaciones IC3)
+   - Window (tasa, jitter, targets)
+   - TotalEvents, TotalDetections
+5. Blue team: alerta enriquecida -> SIEM / SOC / WAF"""
+    story.append(Preformatted(flow_c, styles['Code']))
+    story.append(Spacer(1, 0.3 * cm))
+
+    story.append(P("Flujo D: Extensión futura (automated response)", styles['H2']))
     story.append(P(
         "IC3 PSA261205 recomienda <b>automated response</b>. "
         "El módulo está diseñado para extenderse:", styles['Body']))
@@ -654,19 +685,25 @@ case harness.KindToolResult:
 
     # === 8. CLI ===
     story.append(P("8. CLI artex-defence", styles['H1']))
+    story.append(P(
+        "El CLI tiene 3 subcomandos: <b>demo</b> (simulación completa), "
+        "<b>report</b> (pipeline report) y <b>generate</b> (reglas blue-team).",
+        styles['Body']))
     story.append(P("Uso:", styles['H2']))
-    cli_usage = """# Todas las reglas (stdout)
-artex-defence -task pentest-001 \\
-  -format sigma,suricata,zeek,kql,yara,stix,cloudflare,csv
+    cli_usage = """# Subcomando 1: demo — simula 12 tool events y muestra el pipeline completo
+artex-defence demo
 
-# Escribir a directorio
-artex-defence -task pentest-001 -out /opt/rules/
+# Subcomando 2: report — pipeline report en formato texto o JSON
+artex-defence report
+artex-defence report -json
 
-# Solo Sigma + Suricata
-artex-defence -task pentest-001 -format sigma,suricata
+# Subcomando 3: generate — genera reglas blue-team
+artex-defence generate -task pentest-001 -format sigma,suricata
+artex-defence generate -task pentest-001 -out /opt/rules/
+artex-defence generate -task pentest-001 -detections '[...]'
 
-# Flags:
-#   -task <id>         Task ID (requerido)
+# Flags de generate:
+#   -task <id>         Task ID (default: demo)
 #   -format <csv>      Formatos (default: todos)
 #   -out <dir>         Salida (vacio = stdout)
 #   -detections <json> Inline JSON (testing)"""
@@ -676,24 +713,44 @@ artex-defence -task pentest-001 -format sigma,suricata
     story.append(Preformatted(
         "go build -o bin/artex-defence ./cmd/artex-defence/", styles['Code']))
 
-    story.append(P("Ejemplo real:", styles['H2']))
-    example = """$ artex-defence -task demo -out /tmp/rules
-wrote /tmp/rules/artexjan-agentic-detections.yml (2315 B)
-wrote /tmp/rules/artexjan-agentic.rules         (1507 B)
-wrote /tmp/rules/artexjan-agentic.zeek          (1009 B)
-wrote /tmp/rules/artexjan-agentic.kql           (1203 B)
-wrote /tmp/rules/artexjan-agentic.yar           (1051 B)
-wrote /tmp/rules/artexjan-agentic.json           (378 B)
-wrote /tmp/rules/artexjan-agentic.waf.json       (761 B)
-wrote /tmp/rules/artexjan-agentic.csv            (62 B)"""
+    story.append(P("Ejemplo: demo (pipeline completo)", styles['H2']))
+    example = """$ artex-defence demo
+=== ARTExJan Defence — Demo Session ===
+
+Eventos simulados:  12
+Detecciones:        11
+Alertas:            3
+
+Alerta 1: Full Recon Chain [HIGH]
+  Score: 50 | P(agentic): 0.78
+  Targets: target.com
+  Evidencia: UA artex-planner, 5 rapid paths, 12 events in window
+  MITRE: T1595, T1046, T1110
+  Rec: rate-limit source IP, verify service account, ...
+
+Alerta 2: Cred Exfil Combo [CRITICAL]
+  Score: 40 | P(agentic): 0.85
+  Targets: adfs.corp.local
+  Evidencia: 3x spray POST, AKIA key in output
+  MITRE: T1110, T1041
+  Rec: revoke credentials, block egress, ...
+
+Alerta 3: Standalone — Prompt Injection [MEDIUM]
+  Score: 10 | P(agentic): 0.42
+  Targets: (global)
+  MITRE: T1059
+  Rec: sandbox LLM output, ..."""
     story.append(Preformatted(example, styles['Code']))
     story.append(PageBreak())
 
     # === 9. API GO ===
-    story.append(P("9. API Go", styles['H1']))
+    story.append(P("9. API Go (Detector + Pipeline)", styles['H1']))
     story.append(P(
-        "El paquete <font face='Courier'>defence</font> expone:", styles['Body']))
-    api = """// Crear detector (1 por task session)
+        "El paquete <font face='Courier'>defence</font> expone dos niveles de API:",
+        styles['Body']))
+
+    story.append(P("Nivel 1: Detector (lightweight)", styles['H2']))
+    api_det = """// Crear detector (1 por task session)
 d := defence.NewDetector()
 
 // Alimentar con tool events
@@ -713,10 +770,30 @@ rep := d.Report("task-id")
 rs := defence.GenerateRules(&rep,
     defence.FormatSigma,
     defence.FormatSuricata,
-    defence.FormatCloudflare,
 )
 // -> rs.Rules: [GeneratedRule{Format, Content, Filename}]"""
-    story.append(Preformatted(api, styles['Code']))
+    story.append(Preformatted(api_det, styles['Code']))
+    story.append(Spacer(1, 0.3 * cm))
+
+    story.append(P("Nivel 2: Pipeline SIEM (correlación + scoring)", styles['H2']))
+    api_pipe = """// Crear pipeline (envuelve detector + correlator + window + bayes)
+p := defence.NewPipeline()
+
+// Procesar eventos (mismo ToolEvent que el detector)
+alert := p.Process(ev)
+// -> *Alert si hay correlación, nil si no
+
+// Consultar alertas acumuladas
+alerts := p.AlertLog()
+// -> []Alert con severity, score, MITRE, recommendations
+
+// Report completo
+rep := p.Report("task-id")
+// -> PipelineReport: Detections + Alerts + Window + TotalEvents
+
+// JSON serialization (Severity marshals as string)
+json.Marshal(rep)  // {"severity":"high", ...}"""
+    story.append(Preformatted(api_pipe, styles['Code']))
     story.append(Spacer(1, 0.3 * cm))
 
     story.append(P("Tipos exportados:", styles['H2']))
@@ -727,6 +804,16 @@ rs := defence.GenerateRules(&rep,
              "Hallazgo: RuleID, Class, Severity, Summary, Evidence, Target, At, Confidence"],
             ["Report",
              "Resumen: Detections[], Score, TopClasses"],
+            ["PipelineReport",
+             "Report + Alerts[], TotalEvents, TotalDetections, Window"],
+            ["Alert",
+             "Alerta correlada: ID, Title, Severity, Score, Probability, Evidence, MITRE, Recommendations"],
+            ["CorrelatedAlert",
+             "Resultado del correlator: RuleID, Title, Class, Severity, Detections, BayesFactor"],
+            ["SlidingWindow",
+             "Tasa (Rate), Jitter (CoV), Per-target tracking, eviction temporal"],
+            ["BayesianScorer",
+             "P(agentic|evidencia): prior 0.30, Update(detections) → probability"],
             ["RuleFormat",
              "FormatSigma, FormatSuricata, FormatZeek, FormatKQL, FormatYARA, FormatSTIX, FormatCloudflare, FormatCSV"],
             ["GeneratedRule",
@@ -734,17 +821,102 @@ rs := defence.GenerateRules(&rep,
             ["RuleSet",
              "Colectivo: Report + Rules[]"],
             ["Severity",
-             "SevInfo, SevLow, SevMedium, SevHigh, SevCritical"],
+             "SevInfo, SevLow, SevMedium, SevHigh, SevCritical (JSON: string)"],
             ["AttackClass",
              "ClassRecon, ClassCredSpray, ClassEnum, ClassSessionFix, ClassExfil, ClassPromptInject, ClassAgentIdentify, ClassRhythm"],
         ],
         [3, 14]))
     story.append(PageBreak())
 
-    # === 10. TESTING ===
-    story.append(P("10. Testing", styles['H1']))
+    # === 10. PIPELINE SIEM ===
+    story.append(P("10. Pipeline SIEM (Correlación, Sliding Window, Scoring Bayesian)", styles['H1']))
     story.append(P(
-        "21 tests unitarios, todos pasando:", styles['Body']))
+        "El pipeline SIEM agrega tres capas sobre el detector base para "
+        "producir alertas enriquecidas listas para SIEM/SOC:", styles['Body']))
+
+    story.append(P("10.1 Sliding Window (temporal)", styles['H2']))
+    story.append(P(
+        "Ventana deslizante de 10 segundos con decaimiento exponencial (factor 0.3). "
+        "Trackea eventos por target y calcula métricas de comportamiento:",
+        styles['Body']))
+    story.append(make_table(
+        ["Métrica", "Cálculo", "Uso"],
+        [
+            ["Rate",
+             "Suma ponderada de eventos con decaimiento exponencial",
+             "Detecta bursts (≥8 eventos en 10s)"],
+            ["Jitter (CoV)",
+             "stddev(gaps) / mean(gaps) — coefficient of variation",
+             "Low jitter (<0.1) = máquina; High jitter (>0.3) = humano"],
+            ["Per-target",
+             "Conteo de eventos por host/path",
+             "Identifica targets más atacados"],
+            ["Eviction",
+             "Binary search para expirar eventos >10s",
+             "Mantiene ventana acotada en memoria"],
+        ],
+        [2.5, 6.5, 8]))
+    story.append(Spacer(1, 0.3 * cm))
+
+    story.append(P("10.2 Correlator (patrones compuestos)", styles['H2']))
+    story.append(P(
+        "4 reglas de correlación que combinan detecciones individuales en "
+        "alertas de mayor severidad:", styles['Body']))
+    story.append(make_table(
+        ["ID", "Nombre", "Composición", "Sev. Resultante"],
+        [
+            ["corr.001", "Full Recon Chain",
+             "agent_identify + rhythm + enumeration", "High"],
+            ["corr.002", "Cred Exfil Combo",
+             "cred_spray + exfil (AWS key)", "Critical"],
+            ["corr.003", "Session Manipulation",
+             "session_fix + agent_identify", "High"],
+            ["corr.004", "Blind Machine Sweep",
+             "rhythm + enumeration + cred_spray", "High"],
+        ],
+        [2, 3.5, 6.5, 4.5]))
+    story.append(Spacer(1, 0.3 * cm))
+
+    story.append(P("10.3 Bayesian Scorer", styles['H2']))
+    story.append(P(
+        "Calcula <font face='Courier'>P(agentic | evidencia)</font> usando teorema "
+        "de Bayes con prior = 0.30. Cada detection contribuye su confidence "
+        "como likelihood ratio. El score converge hacia 1.0 con evidencia "
+        "suficiente (≥5 detections de alta confianza).", styles['Body']))
+    story.append(Preformatted(
+        "prior = 0.30\n"
+        "P(hypothesis) = prior × Π(likelihood_i) / Σ(normalization)\n"
+        "confidence_i ∈ [0, 1] — del detector (0.7-0.95 por regla)\n"
+        "5 detections × 0.9 → P ≈ 0.85+ (alta certeza de agentic)",
+        styles['Code']))
+    story.append(Spacer(1, 0.3 * cm))
+
+    story.append(P("10.4 Alerta enriquecida (output)", styles['H2']))
+    story.append(P(
+        "Cada alerta incluye: título descriptivo, severity correlacionada, "
+        "score numérico, probabilidad bayesiana, evidencia detallada, "
+        "detections que la componen, mapping MITRE ATT&CK y "
+        "recomendaciones accionables basadas en IC3 PSA261205.", styles['Body']))
+    story.append(Preformatted(
+        "ALERT: Full Recon Chain [HIGH]\n"
+        "  ID:        artexjan.corr.001\n"
+        "  Target:    target.com\n"
+        "  Score:     50\n"
+        "  P(agentic): 0.78\n"
+        "  Evidence:  UA=artex-planner/1.0, 5 paths in 1.2s, 12 events\n"
+        "  Detections: artexjan.001, artexjan.002, artexjan.004\n"
+        "  MITRE:     T1595 (Active Scanning), T1046 (Unusual Command)\n"
+        "  Recs:\n"
+        "    1. Rate-limit source IP (IC3: enable automated response)\n"
+        "    2. Verify service account usage (IC3: credential revocation)\n"
+        "    3. Human validation before next scan phase (IC3: human-in-loop)",
+        styles['Code']))
+    story.append(PageBreak())
+
+    # === 11. TESTING ===
+    story.append(P("11. Testing", styles['H1']))
+    story.append(P(
+        "37 tests unitarios, todos pasando:", styles['Body']))
     story.append(make_table(
         ["Test", "Cubre"],
         [
@@ -758,24 +930,40 @@ rs := defence.GenerateRules(&rep,
             ["TestNoFalsePositiveHumanRhythm", "Ritmo humano NO dispara"],
             ["TestReportStructure", "Report: TaskID, Score, TopClasses"],
             ["TestExtractHost / TestExtractHostPath", "Parsing de URLs"],
+            ["TestPipelineFullReconChain", "Pipeline: corr.001 se dispara"],
+            ["TestPipelineCredSprayExfilCombo", "Pipeline: corr.002 se dispara"],
+            ["TestPipelineAlertFormat", "Alert.Format() box-drawing"],
+            ["TestPipelineRecommendations", "IC3 recommendations presentes"],
+            ["TestPipelineMitreMapping", "MITRE T-IDs correctos"],
+            ["TestPipelineReportJSON", "JSON round-trip (Severity string)"],
+            ["TestBayesianScorerConverges", "P→1.0 con 5+ detecciones"],
+            ["TestBayesianScorerLowConfidence", "P baja con detecciones débiles"],
+            ["TestSlidingWindowRateAndJitter", "Rate + CoV correctos"],
+            ["TestSlidingWindowHumanJitter", "Jitter humano > 0.3"],
+            ["TestSlidingWindowTargetTracking", "Per-target counting"],
+            ["TestSlidingWindowEviction", "Expire >10s via binary search"],
+            ["TestCorrelatorFullChain", "Correlator: 4 reglas evalúan"],
+            ["TestCorrelatorWindowEnforcement", "Ventana temporal respeta"],
             ["TestGenerate* (8 tests)", "8 formatos de salida"],
             ["TestGenerateAllFormats", "Los 8 formatos juntos"],
             ["TestEmptyReportRules", "Report vacío → base rules"],
         ],
-        [6.5, 10.5]))
+        [6, 11]))
     story.append(Spacer(1, 0.5 * cm))
 
     story.append(P("Ejecutar:", styles['H2']))
     story.append(Preformatted(
-        "go test ./defence/ -v -count=1\ngo test ./agent/ -count=1", styles['Code']))
+        "go test ./defence/ -v -count=1\n"
+        "go test ./agent/ -count=1\n"
+        "go vet ./defence/ ./agent/ ./cmd/artex-defence/", styles['Code']))
     story.append(P("Resultado:", styles['Body']))
     story.append(Preformatted(
-        "ok  github.com/Autumn-27/artex/defence  0.006s\n"
+        "ok  github.com/Autumn-27/artex/defence  0.007s  (37 tests)\n"
         "ok  github.com/Autumn-27/artex/agent     6.964s", styles['Code']))
     story.append(PageBreak())
 
-    # === 11. DESPLIEGUE ===
-    story.append(P("11. Despliegue", styles['H1']))
+    # === 12. DESPLIEGUE ===
+    story.append(P("12. Despliegue", styles['H1']))
 
     story.append(P("Requisitos", styles['H2']))
     for r in [
@@ -792,14 +980,21 @@ go build -o bin/artex ./cmd/artex/
 # Build del CLI
 go build -o bin/artex-defence ./cmd/artex-defence/
 
-# Test completo
-go test ./defence/ ./agent/ -count=1
+# Test completo (37 tests)
+go test ./defence/ -v -count=1
+go test ./agent/ -count=1
 
 # Verificacion
 go vet ./defence/ ./agent/ ./cmd/artex-defence/
 
+# Demo (pipeline SIEM completo)
+./bin/artex-defence demo
+
+# Report (pipeline)
+./bin/artex-defence report
+
 # Generar reglas
-./bin/artex-defence -task <id> -out /opt/rules/
+./bin/artex-defence generate -task <id> -out /opt/rules/
 
 # Importar en SIEM
 cp /opt/rules/*.yml /etc/elastic/rules/"""
@@ -810,29 +1005,37 @@ cp /opt/rules/*.yml /etc/elastic/rules/"""
     story.append(make_table(
         ["Archivo", "Líneas", "Descripción"],
         [
-            ["defence/types.go", "~100",
-             "Tipos: Severity, AttackClass, Detection, Report"],
-            ["defence/detector.go", "~395",
-             "Detector stateful + 7 reglas"],
-            ["defence/rules.go", "~447",
+            ["defence/types.go", "145",
+             "Tipos: Severity (JSON), AttackClass, Detection, Report"],
+            ["defence/detector.go", "398",
+             "Detector stateful + 7 reglas (dedup: rhythm, spray, enum)"],
+            ["defence/rules.go", "392",
              "Generadores de 8 formatos"],
-            ["defence/detector_test.go", "~180",
+            ["defence/pipeline.go", "539",
+             "Pipeline SIEM: orchestrator, BayesianScorer, Alert, PipelineReport"],
+            ["defence/correlator.go", "275",
+             "4 reglas de correlación + severity composition + BayesFactor"],
+            ["defence/sliding_window.go", "227",
+             "Ventana 10s: Rate, Jitter(CoV), per-target, eviction"],
+            ["defence/pipeline_test.go", "472",
+             "16 tests: pipeline, correlator, window, bayes, JSON"],
+            ["defence/detector_test.go", "217",
              "11 tests de detección"],
-            ["defence/rules_test.go", "~170",
+            ["defence/rules_test.go", "183",
              "10 tests de generación"],
-            ["agent/defence_bridge.go", "~65",
+            ["agent/defence_bridge.go", "66",
              "Puente agent → detector"],
             ["agent/capture.go", "+6",
              "Hooks KindToolUse/Result"],
-            ["cmd/artex-defence/main.go", "~130",
-             "CLI standalone"],
+            ["cmd/artex-defence/main.go", "296",
+             "CLI: 3 subcomandos (demo, report, generate)"],
         ],
-        [5, 1.5, 10.5]))
+        [4.5, 1.2, 11.3]))
     story.append(Spacer(1, 1 * cm))
     story.append(HRFlowable(width="100%", thickness=1, color=HexColor("#ccc")))
     story.append(Spacer(1, 0.3 * cm))
     story.append(P(
-        "<b>ARTExJan Defence v1.0</b> — 2026-07-20 — github.com/Autumn-27/artex",
+        "<b>ARTExJan Defence v1.1</b> — 2026-07-21 — github.com/Autumn-27/artex",
         styles['Body']))
 
     doc.build(story)
