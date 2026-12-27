@@ -119,6 +119,11 @@ func (d *Detector) OnToolUse(ev ToolEvent) []Detection {
 		d.detectInjection(ev.Output, ev.At, &newDetections)
 	}
 
+	// 7. AWS credential leak in output (exfil)
+	if ev.Output != "" {
+		d.detectCredInOutput(ev, &newDetections)
+	}
+
 	// Update state
 	d.callTimes = append(d.callTimes, ev.At)
 	d.callCount++
@@ -311,6 +316,21 @@ func (d *Detector) detectCredInInput(ev ToolEvent, out *[]Detection) {
 			Evidence:   awsCredRe.FindString(input)[:min(len(awsCredRe.FindString(input)), 64)],
 			DetectedAt: ev.At,
 			Confidence: 0.7,
+		})
+	}
+}
+
+// detectCredInOutput checks tool output for AWS credential patterns (data exfil).
+func (d *Detector) detectCredInOutput(ev ToolEvent, out *[]Detection) {
+	if awsCredRe.MatchString(ev.Output) {
+		*out = append(*out, Detection{
+			RuleID:     "artexjan.006",
+			Class:      ClassExfil,
+			Severity:   SevMedium,
+			Summary:    "AWS credential pattern in tool output (possible data exfil)",
+			Evidence:   awsCredRe.FindString(ev.Output)[:min(len(awsCredRe.FindString(ev.Output)), 64)],
+			DetectedAt: ev.At,
+			Confidence: 0.8,
 		})
 	}
 }
